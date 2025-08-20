@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hitster QR Scanner</title>
+    <style>
+        body {
+            background-color: white;
+            font-family: Arial, sans-serif;
+            margin: 0;
+            padding: 20px;
+            min-height: 100vh;
+            box-sizing: border-box;
+        }
+        
+        .container {
+            max-width: 400px;
+            margin: 0 auto;
+        }
+        
+        h1 {
+            text-align: center;
+            color: #333;
+            margin-bottom: 30px;
+        }
+        
+        .game-area {
+            text-align: center;
+        }
+        
+        button {
+            background-color: #1DB954;
+            color: white;
+            border: none;
+            padding: 15px 30px;
+            font-size: 16px;
+            border-radius: 8px;
+            cursor: pointer;
+            margin: 10px;
+            width: 200px;
+        }
+        
+        button:hover {
+            background-color: #1ed760;
+        }
+        
+        button:disabled {
+            background-color: #ccc;
+            cursor: not-allowed;
+        }
+        
+        .card {
+            background-color: #f9f9f9;
+            border: 1px solid #ddd;
+            border-radius: 10px;
+            padding: 20px;
+            margin: 20px 0;
+            text-align: center;
+        }
+        
+        #video {
+            width: 100%;
+            max-width: 300px;
+            height: 300px;
+            border-radius: 10px;
+            border: 2px solid #1DB954;
+            object-fit: cover;
+        }
+        
+        .scanner-area {
+            position: relative;
+            display: inline-block;
+        }
+        
+        .scanner-overlay {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 200px;
+            height: 200px;
+            border: 3px solid #1DB954;
+            border-radius: 10px;
+            box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.5);
+        }
+        
+        .result {
+            background-color: #e8f5e8;
+            border: 2px solid #1DB954;
+            border-radius: 10px;
+            padding: 15px;
+            margin: 20px 0;
+            word-break: break-all;
+        }
+        
+        .error {
+            background-color: #ffe8e8;
+            border: 2px solid #ff4444;
+            color: #cc0000;
+        }
+        
+        .hidden {
+            display: none;
+        }
+        
+        .status {
+            margin: 10px 0;
+            font-weight: bold;
+            color: #1DB954;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎵 Hitster QR Scanner 🎵</h1>
+        
+        <div class="game-area">
+            <div class="card">
+                <h2>Spotify QR Scanner</h2>
+                <p>Scan QR-codes van Spotify nummers met je selfiecamera</p>
+                <button id="startBtn" onclick="startScanner()">📷 Start Scanner</button>
+                <div class="status" id="status">Druk op "Start Scanner" om te beginnen</div>
+            </div>
+            
+            <div id="scanner-section" class="hidden">
+                <div class="card">
+                    <h3>Scan QR Code</h3>
+                    <div class="scanner-area">
+                        <video id="video" autoplay muted playsinline></video>
+                        <div class="scanner-overlay"></div>
+                    </div>
+                    <canvas id="canvas" style="display: none;"></canvas>
+                    <div class="status" id="scanStatus">Richt de camera op een QR-code...</div>
+                    <button onclick="stopScanner()">❌ Stop Scanner</button>
+                    <button onclick="switchCamera()">🔄 Wissel Camera</button>
+                </div>
+            </div>
+            
+            <div id="result-section" class="hidden">
+                <div class="card">
+                    <h3>🎵 Nummer wordt afgespeeld!</h3>
+                    <div class="result" id="result"></div>
+                    <div style="margin: 20px 0; padding: 15px; background-color: #e8f5e8; border-radius: 8px; border: 2px solid #1DB954;">
+                        <p><strong>💡 Speluitleg:</strong></p>
+                        <p>Het Spotify nummer wordt nu afgespeeld op de achtergrond. Luister naar het nummer en probeer te raden uit welk jaar het komt!</p>
+                    </div>
+                    <button onclick="resetScanner()" style="background-color: #1DB954; font-size: 18px; padding: 20px 40px;">🎯 Volgend Nummer Scannen</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- QR Code scanning library -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jsqr/1.4.0/jsQR.min.js"></script>
+
+    <script>
+        let video = document.getElementById('video');
+        let canvas = document.getElementById('canvas');
+        let context = canvas.getContext('2d');
+        let stream = null;
+        let scanning = false;
+        let currentFacingMode = 'user'; // Start met selfiecamera
+        let lastResult = '';
+
+        async function startScanner() {
+            try {
+                document.getElementById('status').textContent = 'Camera wordt gestart...';
+                document.getElementById('startBtn').disabled = true;
+                
+                await initCamera();
+                
+                document.querySelector('.card').style.display = 'none';
+                document.getElementById('scanner-section').classList.remove('hidden');
+                
+                scanning = true;
+                scanQRCode();
+            } catch (error) {
+                console.error('Fout bij starten camera:', error);
+                document.getElementById('status').textContent = 'Fout: Kan camera niet starten. Controleer permissies.';
+                document.getElementById('status').className = 'status error';
+                document.getElementById('startBtn').disabled = false;
+            }
+        }
+
+        async function initCamera() {
+            const constraints = {
+                video: {
+                    facingMode: currentFacingMode,
+                    width: { ideal: 640 },
+                    height: { ideal: 640 }
+                }
+            };
+
+            stream = await navigator.mediaDevices.getUserMedia(constraints);
+            video.srcObject = stream;
+            
+            return new Promise((resolve) => {
+                video.onloadedmetadata = () => {
+                    canvas.width = video.videoWidth;
+                    canvas.height = video.videoHeight;
+                    resolve();
+                };
+            });
+        }
+
+        async function switchCamera() {
+            currentFacingMode = currentFacingMode === 'user' ? 'environment' : 'user';
+            
+            if (stream) {
+                stream.getTracks().forEach(track => track.stop());
+            }
+            
+            try {
+                await initCamera();
+                document.getElementById('scanStatus').textContent = 
+                    currentFacingMode === 'user' ? 
+                    'Selfiecamera actief - Richt op QR-code...' : 
+                    'Achtercamera actief - Richt op QR-code...';
+            } catch (error) {
+                console.error('Fout bij wisselen camera:', error);
+                document.getElementById('scanStatus').textContent = 'Fout bij wisselen van camera';
+            }
+        }
+
+        function scanQRCode() {
+            if (!scanning) return;
+
+            if (video.readyState === video.HAVE_ENOUGH_DATA) {
+                context.drawImage(video, 0, 0, canvas.width, canvas.height);
+                const imageData = context.getImageData(0, 0, canvas.width, canvas.height);
+                const code = jsQR(imageData.data, imageData.width, imageData.height);
+
+                if (code) {
+                    console.log('QR Code gevonden:', code.data);
+                    handleQRResult(code.data);
+                    return;
+                }
+            }
+
+            requestAnimationFrame(scanQRCode);
+        }
+
+        function handleQRResult(data) {
+            scanning = false;
+            lastResult = data;
+            
+            // Stop de camera
+            if (stream) {
+                stream.getTracks().forEach(track => track.stop());
+            }
+            
+            // Toon het resultaat
+            document.getElementById('scanner-section').classList.add('hidden');
+            document.getElementById('result-section').classList.remove('hidden');
+            
+            const resultDiv = document.getElementById('result');
+            
+            // Check of het een Spotify link is
+            if (data.includes('spotify.com') || data.includes('open.spotify.com')) {
+                resultDiv.classList.remove('error');
+                resultDiv.textContent = '🎵 Spotify nummer gedetecteerd! Opent automatisch...';
+                
+                // Open Spotify automatisch op de achtergrond
+                setTimeout(() => {
+                    window.open(data, '_blank');
+                }, 500);
+                
+            } else {
+                resultDiv.className = 'result error';
+                resultDiv.textContent = 'Dit lijkt geen Spotify QR-code te zijn: ' + data;
+            }
+        }
+
+        function openSpotify() {
+            if (lastResult) {
+                window.open(lastResult, '_blank');
+            }
+        }
+
+        function stopScanner() {
+            scanning = false;
+            
+            if (stream) {
+                stream.getTracks().forEach(track => track.stop());
+            }
+            
+            resetToStart();
+        }
+
+        function resetScanner() {
+            resetToStart();
+        }
+
+        function resetToStart() {
+            document.getElementById('scanner-section').classList.add('hidden');
+            document.getElementById('result-section').classList.add('hidden');
+            document.querySelector('.card').style.display = 'block';
+            
+            document.getElementById('status').textContent = 'Druk op "Start Scanner" om te beginnen';
+            document.getElementById('status').className = 'status';
+            document.getElementById('startBtn').disabled = false;
+        }
+
+        // Check of de browser camera ondersteunt
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            document.getElementById('status').textContent = 'Camera wordt niet ondersteund door deze browser';
+            document.getElementById('status').className = 'status error';
+            document.getElementById('startBtn').disabled = true;
+        }
+    </script>
+</body>
+</html>
